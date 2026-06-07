@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="CRISP-DM Linear Regression & Outlier Detector: An interactive showcase tool for robust regression modeling, outlier detection, and data metrics evaluation.">
+    <title>CRISP-DM Linear Regression & Outlier Detector</title>
+    <!-- Stylesheets -->
+    <link rel="stylesheet" href="style.css">
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Plotly.js for interactive analytics charting -->
+    <script src="https://cdn.plot.ly/plotly-2.24.1.min.js"></script>
+</head>
+<body>
+
+    <!-- Main Navigation / Header -->
+    <header class="main-header">
+        <div class="header-container">
+            <div class="header-brand">
+                <div class="header-logo"><i class="fa-solid fa-chart-line"></i></div>
+                <h1>Regression Showcase</h1>
+            </div>
+            
+            <div class="api-panel">
+                <div class="api-status">
+                    <span class="status-dot disconnected" id="connection-dot"></span>
+                    <span id="connection-text">Connecting to Backend...</span>
+                </div>
+                <button class="api-settings-toggle" id="settings-toggle-btn" aria-label="Toggle API settings">
+                    <i class="fa-solid fa-gear"></i> API Settings
+                </button>
+                
+                <!-- API URL Setup Dropdown -->
+                <div class="api-config-dropdown" id="api-config-dropdown">
+                    <h3><i class="fa-solid fa-server"></i> API Endpoint Config</h3>
+                    <p style="font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 0.75rem;">
+                        Specify the URL of the running Streamlit backend.
+                    </p>
+                    <input type="text" id="api-url-input" value="http://localhost:8501" placeholder="e.g. http://localhost:8501">
+                    <button id="save-api-url-btn">Save & Reconnect</button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Hero Section -->
+    <section class="hero-section">
+        <div class="hero-card">
+            <h2>CRISP-DM Linear Regression & Outlier Detector</h2>
+            <p>Estimate linear relationships, validate estimators, and isolate top outliers interactively. Compare standard OLS with Robust estimator algorithms to see regression resilience under high-contamination data scenarios.</p>
+        </div>
+    </section>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+        <!-- Sidebar Parameter Inputs -->
+        <aside class="controls-panel">
+            <h2 class="panel-title"><i class="fa-solid fa-sliders"></i> Model Parameters</h2>
+            
+            <!-- Parameter 1: Number of Samples -->
+            <div class="param-group">
+                <div class="param-label-container">
+                    <label class="param-label" for="samples-slider">Number of Samples</label>
+                    <span class="param-val" id="samples-val">100</span>
+                </div>
+                <input type="range" id="samples-slider" class="range-slider" min="10" max="500" value="100" step="10">
+            </div>
+
+            <!-- Parameter 2: True Slope -->
+            <div class="param-group">
+                <div class="param-label-container">
+                    <label class="param-label" for="slope-slider">Slope</label>
+                    <span class="param-val" id="slope-val">2.0</span>
+                </div>
+                <input type="range" id="slope-slider" class="range-slider" min="-10.0" max="10.0" value="2.0" step="0.1">
+            </div>
+
+            <!-- Parameter 3: True Intercept -->
+            <div class="param-group">
+                <div class="param-label-container">
+                    <label class="param-label" for="intercept-slider">Intercept</label>
+                    <span class="param-val" id="intercept-val">5.0</span>
+                </div>
+                <input type="range" id="intercept-slider" class="range-slider" min="-20.0" max="20.0" value="5.0" step="0.5">
+            </div>
+
+            <!-- Parameter 4: Noise Level -->
+            <div class="param-group">
+                <div class="param-label-container">
+                    <label class="param-label" for="noise-slider">Noise Level</label>
+                    <span class="param-val" id="noise-val">1.5</span>
+                </div>
+                <input type="range" id="noise-slider" class="range-slider" min="0.0" max="10.0" value="1.5" step="0.1">
+            </div>
+
+            <!-- Parameter 5: Outlier Count -->
+            <div class="param-group">
+                <div class="param-label-container">
+                    <label class="param-label" for="outliers-slider">Outlier Count</label>
+                    <span class="param-val" id="outliers-val">10</span>
+                </div>
+                <input type="range" id="outliers-slider" class="range-slider" min="0" max="50" value="10" step="1">
+            </div>
+
+            <!-- Reset to Defaults Button -->
+            <button class="reset-btn" id="reset-btn">
+                <i class="fa-solid fa-rotate-left"></i> Reset Parameters
+            </button>
+        </aside>
+
+        <!-- Right Side: Analytics Dashboard -->
+        <section class="dashboard-grid">
+            <!-- Analytics Dashboard Metrics Headers -->
+            <div class="metrics-row">
+                <div class="metric-card">
+                    <div class="metric-val" id="metric-total-samples">-</div>
+                    <div class="metric-lbl">Total Samples</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-val" id="metric-outliers">-</div>
+                    <div class="metric-lbl">Outliers</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-val" id="metric-ols-r2">-</div>
+                    <div class="metric-lbl">OLS R² Score</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-val" id="metric-robust-r2">-</div>
+                    <div class="metric-lbl">Robust R² Score</div>
+                </div>
+            </div>
+
+            <!-- Main Interactive Analytics Chart Card -->
+            <div class="dashboard-card">
+                <div class="section-header">
+                    <h3><i class="fa-solid fa-chart-scatter"></i> Regression & Outlier Scatter Plot</h3>
+                </div>
+                <!-- Plotly target container -->
+                <div class="chart-wrapper" id="chart-container">
+                    <div class="loader-container" id="chart-loader">
+                        <div class="spinner"></div>
+                        <p>Requesting analysis data from Streamlit engine...</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Outliers List and Dataset Preview Tables -->
+            <div class="data-row">
+                <!-- Top 10 Outliers ranked by OLS residual absolute values -->
+                <div class="dashboard-card">
+                    <div class="section-header">
+                        <h3><i class="fa-solid fa-triangle-exclamation"></i> Top 10 Outlier Observations</h3>
+                    </div>
+                    <div class="table-wrapper">
+                        <table class="data-table" id="outliers-table">
+                            <thead>
+                                <tr>
+                                    <th>Rank</th>
+                                    <th>X</th>
+                                    <th>Y</th>
+                                    <th>Predicted</th>
+                                    <th>Residual</th>
+                                </tr>
+                            </thead>
+                            <tbody id="outliers-table-body">
+                                <tr>
+                                    <td colspan="5" style="text-align: center; color: var(--text-secondary);">No analysis data loaded.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Raw Data Table & CSV Download Action -->
+                <div class="dashboard-card">
+                    <div class="section-header">
+                        <h3><i class="fa-solid fa-database"></i> Raw Data & CSV Export</h3>
+                        <button class="download-btn" id="download-csv-btn">
+                            <i class="fa-solid fa-file-arrow-down"></i> Export CSV
+                        </button>
+                    </div>
+                    <div class="table-wrapper">
+                        <table class="data-table" id="raw-data-table">
+                            <thead>
+                                <tr>
+                                    <th>X</th>
+                                    <th>Y</th>
+                                    <th>OLS Predicted</th>
+                                    <th>Robust Predicted</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="raw-data-table-body">
+                                <tr>
+                                    <td colspan="5" style="text-align: center; color: var(--text-secondary);">No dataset generated yet.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- CRISP-DM Methodology Walkthrough Card Deck -->
+    <section class="crisp-section">
+        <h3><i class="fa-solid fa-book-open"></i> CRISP-DM Process Walkthrough</h3>
+        <div class="crisp-grid">
+            
+            <!-- Step 1: Business Understanding -->
+            <div class="crisp-card">
+                <h4>1. Business Understanding</h4>
+                <p>Define objective: establish linear estimators for numerical values while protecting analytical insights from fraudulent observations, extreme measurement noise, or data entry faults.</p>
+            </div>
+
+            <!-- Step 2: Data Understanding -->
+            <div class="crisp-card">
+                <h4>2. Data Understanding</h4>
+                <p>Investigate dataset shapes, query correlations, evaluate scale dependencies, and analyze visual scattering distributions to anticipate outlier points and verify regression feasibility.</p>
+            </div>
+
+            <!-- Step 3: Data Preparation -->
+            <div class="crisp-card">
+                <h4>3. Data Preparation</h4>
+                <p>Formulate data samples, isolate outlier ratios, generate synthetic noise partitions, and prepare target columns ready to be consumed by Scikit-Learn fitting algorithms.</p>
+            </div>
+
+            <!-- Step 4: Modeling -->
+            <div class="crisp-card">
+                <h4>4. Modeling</h4>
+                <p>Apply Standard Ordinary Least Squares (OLS) regression side-by-side with Huber Robust estimator which reduces leverages by replacing squared error penalties with linear absolute penalties on massive residuals.</p>
+            </div>
+
+            <!-- Step 5: Evaluation -->
+            <div class="crisp-card">
+                <h4>5. Evaluation</h4>
+                <p>Assess prediction metrics including Mean Squared Error (MSE), Mean Absolute Error (MAE), and Coefficient of Determination (R²) scores, examining how robust lines preserve predictive integrity over OLS counterparts.</p>
+            </div>
+
+            <!-- Step 6: Deployment -->
+            <div class="crisp-card">
+                <h4>6. Deployment</h4>
+                <p>Deploy the frontend application as a zero-dependency web interface on GitHub Pages, requesting analysis dynamically from Python algorithms run on Streamlit Cloud pipelines.</p>
+            </div>
+
+        </div>
+    </section>
+
+    <!-- JavaScript Controller -->
+    <script src="script.js"></script>
+</body>
+</html>

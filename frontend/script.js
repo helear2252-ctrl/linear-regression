@@ -132,11 +132,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function fetchAnalysisData() {
-        const samples = samplesSlider.value;
-        const slope = slopeSlider.value;
-        const intercept = interceptSlider.value;
-        const noise = noiseSlider.value;
-        const outliers = outliersSlider.value;
+        const samples = parseInt(samplesSlider.value);
+        const slope = parseFloat(slopeSlider.value);
+        const intercept = parseFloat(interceptSlider.value);
+        const noise = parseFloat(noiseSlider.value);
+        const outliers = parseInt(outliersSlider.value);
 
         // Construct API query
         const queryUrl = `${apiBaseUrl}/api/analyze?samples=${samples}&slope=${slope}&intercept=${intercept}&noise=${noise}&outliers=${outliers}`;
@@ -156,7 +156,7 @@ document.addEventListener('DOMContentLoaded', () => {
             
             // Connection visual success
             connectionDot.className = 'status-dot connected';
-            connectionText.textContent = 'Connected to Backend';
+            connectionText.textContent = 'Backend Connected (Python)';
             
             // Populate frontend panels
             updateMetrics(data);
@@ -165,17 +165,244 @@ document.addEventListener('DOMContentLoaded', () => {
             populateRawDataTable(data.samples);
             
         } catch (error) {
-            console.error('API Fetch failed:', error);
-            connectionDot.className = 'status-dot disconnected';
-            connectionText.textContent = 'Offline (Check API Settings)';
+            console.warn('API Fetch failed, running locally in JavaScript:', error);
             
-            // Render error states in the interface
-            renderChartError(error.message);
-            showTableError(outliersTableBody, 'Connection Failed.');
-            showTableError(rawDataTableBody, 'Connection Failed.');
+            // Fallback to client-side engine!
+            connectionDot.className = 'status-dot client-side';
+            connectionText.textContent = 'Client-Side Engine (JS)';
+            
+            const data = runClientSideAnalysis(samples, slope, intercept, noise, outliers);
+            currentData = data;
+            
+            // Populate frontend panels
+            updateMetrics(data);
+            renderAnalysisChart(data);
+            populateOutliersTable(data.top_outliers);
+            populateRawDataTable(data.samples);
         }
     }
 
+    // ----------------------------------------------------------------------
+    // Client-Side Math Analysis Engine (Fallback)
+    // ----------------------------------------------------------------------
+    function generateClientSideData(numSamples, slope, intercept, noise, outlierCount) {
+        let seed = 42;
+        function random() {
+            let x = Math.sin(seed++) * 10000;
+            return x - Math.floor(x);
+        }
+        
+        function randomNormal(mean, stddev) {
+            let u = 0, v = 0;
+            while(u === 0) u = random(); 
+            while(v === 0) v = random();
+            let num = Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+            return num * stddev + mean;
+        }
+
+        const numNormal = Math.max(1, numSamples - outlierCount);
+        const xVal = [];
+        const yVal = [];
+        const isOutlier = [];
+
+        // Generate normal points
+        for (let i = 0; i < numNormal; i++) {
+            const x = 1.0 + random() * 8.0;
+            const n = noise > 0 ? randomNormal(0, noise) : 0;
+            const y = slope * x + intercept + n;
+            xVal.push(x);
+            yVal.push(y);
+            isOutlier.push(false);
+        }
+
+        // Generate outliers
+        for (let i = 0; i < outlierCount; i++) {
+            const x = 1.0 + random() * 8.0;
+            const offset = Math.max(noise * 5.0, 10.0);
+            const direction = random() > 0.5 ? 1 : -1;
+            const y = slope * x + intercept + direction * offset;
+            xVal.push(x);
+            yVal.push(y);
+            isOutlier.push(true);
+        }
+
+        return { x: xVal, y: yVal, isOutlier: isOutlier };
+    }
+
+    function runClientSideAnalysis(numSamples, slope, intercept, noise, outlierCount) {
+        const { x, y, isOutlier } = generateClientSideData(numSamples, slope, intercept, noise, outlierCount);
+        const N = x.length;
+
+        // 1. OLS Regression
+        let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+        for (let i = 0; i < N; i++) {
+            sumX += x[i];
+            sumY += y[i];
+            sumXY += x[i] * y[i];
+            sumXX += x[i] * x[i];
+        }
+        const olsSlope = (N * sumXY - sumX * sumY) / (N * sumXX - sumX * sumX);
+        const olsIntercept = (sumY - olsSlope * sumX) / N;
+
+        // Predicted OLS
+        const predictedOls = [];
+        const residualOls = [];
+        for (let i = 0; i < N; i++) {
+            const pred = olsSlope * x[i] + olsIntercept;
+            predictedOls.push(pred);
+            residualOls.push(y[i] - pred);
+        }
+
+        // 2. Robust Regression (Huber Regressor via IRLS)
+        let robustSlope = olsSlope;
+        let robustIntercept = olsIntercept;
+        const maxIter = 25;
+        const delta = 1.345;
+        
+        for (let iter = 0; iter < maxIter; iter++) {
+            const res = [];
+            for (let i = 0; i < N; i++) {
+                res.push(y[i] - (robustSlope * x[i] + robustIntercept));
+            }
+            
+            // Robust MAD scale estimation
+            const absResSorted = res.map(Math.abs).sort((a, b) => a - b);
+            const medianAbsRes = absResSorted[Math.floor(N / 2)] || 1.0;
+            const sigma = medianAbsRes / 0.6745 || 1.0;
+            const c = delta * sigma;
+            
+            const weights = [];
+            let sumW = 0;
+            for (let i = 0; i < N; i++) {
+                const absR = Math.abs(res[i]);
+                const w = absR <= c ? 1.0 : c / absR;
+                weights.push(w);
+                sumW += w;
+            }
+            
+            let wMeanX = 0, wMeanY = 0;
+            for (let i = 0; i < N; i++) {
+                wMeanX += weights[i] * x[i];
+                wMeanY += weights[i] * y[i];
+            }
+            wMeanX /= sumW;
+            wMeanY /= sumW;
+            
+            let num = 0, den = 0;
+            for (let i = 0; i < N; i++) {
+                num += weights[i] * (x[i] - wMeanX) * (y[i] - wMeanY);
+                den += weights[i] * (x[i] - wMeanX) * (x[i] - wMeanX);
+            }
+            
+            const nextSlope = den !== 0 ? num / den : robustSlope;
+            const nextIntercept = wMeanY - nextSlope * wMeanX;
+            
+            if (Math.abs(nextSlope - robustSlope) < 1e-6 && Math.abs(nextIntercept - robustIntercept) < 1e-6) {
+                robustSlope = nextSlope;
+                robustIntercept = nextIntercept;
+                break;
+            }
+            robustSlope = nextSlope;
+            robustIntercept = nextIntercept;
+        }
+
+        // Predicted Robust
+        const predictedRobust = [];
+        const residualRobust = [];
+        for (let i = 0; i < N; i++) {
+            const pred = robustSlope * x[i] + robustIntercept;
+            predictedRobust.push(pred);
+            residualRobust.push(y[i] - pred);
+        }
+
+        // Metrics calculations
+        function calculateMetrics(yTrue, yPred, slope, intercept) {
+            let sumSqErr = 0;
+            let sumAbsErr = 0;
+            let yMean = 0;
+            for (let i = 0; i < N; i++) yMean += yTrue[i];
+            yMean /= N;
+            
+            let totalSumSq = 0;
+            for (let i = 0; i < N; i++) {
+                const err = yTrue[i] - yPred[i];
+                sumSqErr += err * err;
+                sumAbsErr += Math.abs(err);
+                const dev = yTrue[i] - yMean;
+                totalSumSq += dev * dev;
+            }
+            
+            const r2 = totalSumSq !== 0 ? 1.0 - (sumSqErr / totalSumSq) : 0.0;
+            return {
+                slope: slope,
+                intercept: intercept,
+                r2: r2,
+                mse: sumSqErr / N,
+                mae: sumAbsErr / N
+            };
+        }
+
+        const olsMetrics = calculateMetrics(y, predictedOls, olsSlope, olsIntercept);
+        const robustMetrics = calculateMetrics(y, predictedRobust, robustSlope, robustIntercept);
+
+        // Compile samples list
+        const samplesList = [];
+        for (let i = 0; i < N; i++) {
+            samplesList.push({
+                x: x[i],
+                y: y[i],
+                predicted_ols: predictedOls[i],
+                predicted_robust: predictedRobust[i],
+                residual_ols: residualOls[i],
+                residual_robust: residualRobust[i],
+                is_outlier: isOutlier[i]
+            });
+        }
+
+        // Top 10 outliers by absolute OLS residual
+        const sortedIndices = [...Array(N).keys()].sort((a, b) => Math.abs(residualOls[b]) - Math.abs(residualOls[a]));
+        const topOutliersList = [];
+        for (let i = 0; i < Math.min(10, N); i++) {
+            const idx = sortedIndices[i];
+            topOutliersList.push({
+                rank: i + 1,
+                x: x[idx],
+                y: y[idx],
+                predicted: predictedOls[idx],
+                residual: residualOls[idx]
+            });
+        }
+
+        // Chart regression lines coordinates
+        const minX = Math.min(...x);
+        const maxX = Math.max(...x);
+        const span = maxX - minX;
+        const xLine = [];
+        const numLinePoints = 100;
+        for (let i = 0; i < numLinePoints; i++) {
+            xLine.push(minX - 0.1 * span + (i / (numLinePoints - 1)) * (span * 1.2));
+        }
+        const yLineOls = xLine.map(xVal => olsSlope * xVal + olsIntercept);
+        const yLineRobust = xLine.map(xVal => robustSlope * xVal + robustIntercept);
+
+        return {
+            samples: samplesList,
+            top_outliers: topOutliersList,
+            slope: slope,
+            intercept: intercept,
+            noise: noise,
+            outliers: outlierCount,
+            chart_data: {
+                x_line: xLine,
+                y_line_ols: yLineOls,
+                y_line_robust: yLineRobust
+            },
+            metrics: {
+                ols: olsMetrics,
+                robust: robustMetrics
+            }
+        };
+    }
     // ----------------------------------------------------------------------
     // UI Panel Populate Functions
     // ----------------------------------------------------------------------

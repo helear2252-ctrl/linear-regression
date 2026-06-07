@@ -133,6 +133,11 @@ body {
     box-shadow: 0 0 8px var(--error);
 }
 
+.status-dot.client-side {
+    background-color: #00b4d8;
+    box-shadow: 0 0 8px #00b4d8;
+}
+
 .api-settings-toggle {
     background: none;
     border: 1px solid var(--border-color);

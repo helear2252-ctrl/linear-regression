@@ -1,4 +1,8 @@
 import streamlit as st
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+from utils import generate_data, run_regression_analysis
 
 # Must be called as the very first Streamlit command
 st.set_page_config(
@@ -6,97 +10,6 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
-
-import json
-import numpy as np
-import pandas as pd
-import gc
-import tornado.web
-import plotly.graph_objects as go
-from utils import generate_data, run_regression_analysis
-
-# ---------------------------------------------------------
-# 1. Tornado API Handler and Integration
-# ---------------------------------------------------------
-class ApiHandler(tornado.web.RequestHandler):
-    def set_default_headers(self):
-        # Allow cross-origin requests from frontend (GitHub Pages or localhost)
-        self.set_header("Access-Control-Allow-Origin", "*")
-        self.set_header("Access-Control-Allow-Headers", "x-requested-with, content-type")
-        self.set_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-
-    def options(self):
-        self.set_status(204)
-        self.finish()
-
-    def get(self):
-        try:
-            # Parse query parameters with default fallbacks
-            samples_cnt = int(self.get_argument("samples", 100))
-            slope_val = float(self.get_argument("slope", 2.0))
-            intercept_val = float(self.get_argument("intercept", 5.0))
-            noise_val = float(self.get_argument("noise", 1.5))
-            outliers_cnt = int(self.get_argument("outliers", 10))
-            
-            # Generate and analyze
-            x, y, is_outlier = generate_data(samples_cnt, slope_val, intercept_val, noise_val, outliers_cnt)
-            _, samples_list, top_outliers_list, chart_data, metrics = run_regression_analysis(
-                x, y, is_outlier, outliers_cnt
-            )
-            
-            # Construct standard JSON response payload
-            response = {
-                "samples": samples_list,
-                "top_outliers": top_outliers_list,
-                "slope": slope_val,
-                "intercept": intercept_val,
-                "noise": noise_val,
-                "outliers": outliers_cnt,
-                "chart_data": chart_data,
-                "metrics": metrics
-            }
-            
-            self.set_header("Content-Type", "application/json")
-            self.write(json.dumps(response))
-        except Exception as e:
-            self.set_status(400)
-            self.write(json.dumps({"error": str(e)}))
-
-@st.cache_resource
-def register_tornado_api():
-    """
-    Locates the active Tornado web Application instance and registers the /api/analyze route.
-    """
-    try:
-        tornado_app = None
-        for obj in gc.get_referrers(tornado.web.Application):
-            if isinstance(obj, tornado.web.Application):
-                tornado_app = obj
-                break
-        
-        if tornado_app:
-            # Check if API endpoint is already registered
-            route_exists = False
-            for rule in tornado_app.wildcard_router.rules:
-                if hasattr(rule.target, '__name__') and rule.target.__name__ == 'ApiHandler':
-                    route_exists = True
-                    break
-                if hasattr(rule.matcher, '_path') and rule.matcher._path == '/api/analyze':
-                    route_exists = True
-                    break
-            
-            if not route_exists:
-                from tornado.routing import Rule, PathMatches
-                # Insert at index 0 to intercept before Streamlit's catch-all rules
-                tornado_app.wildcard_router.rules.insert(0, Rule(PathMatches(r"/api/analyze"), ApiHandler))
-                return "Tornado API endpoint successfully registered on /api/analyze!"
-            return "Tornado API endpoint already registered."
-        return "Tornado Web Server application could not be found."
-    except Exception as e:
-        return f"Failed to register API handler: {str(e)}"
-
-# Register the API endpoint instantly on load
-api_status = register_tornado_api()
 
 # ---------------------------------------------------------
 # 2. Native Streamlit UI Configuration
@@ -196,7 +109,7 @@ df_analysis, samples_list, top_outliers, chart_data, metrics = run_regression_an
 st.subheader("📊 Interactive Analysis Dashboard")
 
 # Create Metrics Cards Row
-col1, col2, col3, col4, col5 = st.columns(5)
+col1, col2, col3, col4 = st.columns(4)
 with col1:
     st.markdown(f'<div class="metric-card"><div class="metric-value">{len(x)}</div><div class="metric-label">Total Samples</div></div>', unsafe_allow_html=True)
 with col2:
@@ -206,8 +119,6 @@ with col3:
     st.markdown(f'<div class="metric-card"><div class="metric-value">{metrics["ols"]["r2"]:.3f}</div><div class="metric-label">OLS R² Score</div></div>', unsafe_allow_html=True)
 with col4:
     st.markdown(f'<div class="metric-card"><div class="metric-value">{metrics["robust"]["r2"]:.3f}</div><div class="metric-label">Robust R² Score</div></div>', unsafe_allow_html=True)
-with col5:
-    st.markdown(f'<div class="metric-card"><div class="metric-value">{api_status[:12]}...</div><div class="metric-label">API Status</div></div>', unsafe_allow_html=True)
 
 # Secondary metrics detail
 col_m1, col_m2 = st.columns(2)
